@@ -51,7 +51,25 @@ The installer will be generated in the `out/make` directory.
 3. Use the sidebar UI to switch models, view request logs, and modify settings
 4. The proxy port defaults to 23337 and can be customized in the settings page
 
+To hide Gemini's streamed reasoning summaries in Codex, turn off **Settings > Show Gemini reasoning summaries in Codex** in Agent Maestro. This local setting is on by default. Changes apply to new requests without restarting the proxy or editing Codex configuration. Answers, tool calls, reasoning effort, and existing conversation history are unaffected.
+
 ## FAQ
+
+### Continuing Codex chats after switching Copilot accounts
+
+When Copilot rejects saved history with `input item does not belong to this
+connection` (including the `input item ID` variant), the proxy retries the
+request once without the old item IDs and reasoning state. Chat text, images,
+tool arguments/results and their `call_id` relationships are retained. The
+original Codex chat history is not edited, and healthy requests keep their
+reasoning history.
+
+This recovery applies to HTTP 400/401 responses before streaming starts;
+ordinary authentication failures are not retried. Encrypted compaction and
+reference-only items are retained because removing them could lose earlier
+context. If those items also belong to the old account, automatic recovery may
+still fail: their context must be rebuilt from readable history. The proxy does
+not silently discard them or replay a stream that has already started.
 
 - **Login failed?** Make sure you have an active Copilot subscription and your token has not expired
 - **Claude Code / VSCode not connecting?** Check your `~/.claude/settings.json` — the proxy port and token must match
