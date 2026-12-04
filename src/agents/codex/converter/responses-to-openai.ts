@@ -9,6 +9,10 @@ import {
   resolveFlatToolName,
   type ToolNameMapping,
 } from "./tool-converter";
+import {
+  formatAgentMessageItem,
+  isAgentMessageItem,
+} from "./agent-message";
 import type {
   ResponsesContentPart,
   ResponsesCustomToolCallInput,
@@ -93,6 +97,8 @@ export function convertResponsesToOpenAIWithMapping(
   if (messages.length === 0) {
     messages.push({ role: "user", content: "" });
   }
+
+  ensureValidTrailingMessageRole(messages, request.model);
 
   const result: CopilotCompletionRequest = {
     model: request.model,
@@ -326,6 +332,14 @@ function appendInputItems(
       continue;
     }
 
+    if (isAgentMessageItem(item)) {
+      const formatted = formatAgentMessageItem(item);
+      if (formatted !== null) {
+        messages.push({ role: "user", content: formatted });
+      }
+      continue;
+    }
+
     // Unknown item type — ignore rather than blow up. Future Responses
     // additions (e.g. reasoning, additional_tools, refusal) remain transparent.
   }
@@ -458,4 +472,59 @@ function stringifyMessageContent(
     }
   }
   return out;
+}
+
+function isGeminiModel(model: string): boolean {
+  return /^(google\/)?gemini-/i.test(model.trim());
+}
+
+/**
+ * Gemini's ChatCompletions backend extracts all `role: "system"` messages into
+ * top-level `systemInstruction` and rejects any request whose final non-system
+ * message is from `assistant` ("The last message in a Gemini request must not
+ * be from the assistant. Ensure the conversation ends with a user or tool
+ * message.").
+ *
+ * When Codex wakes an idle thread or sends trailing developer/system
+ * instructions after an assistant turn, promote those trailing non-leading
+ * system messages (or append a minimal continuation prompt if none exist) so
+ * the Gemini request always ends cleanly with a `user` or `tool` message.
+ */
+function ensureValidTrailingMessageRole(
+  messages: CopilotMessage[],
+  model: string,
+): void {
+  if (!isGeminiModel(model) || messages.length === 0) return;
+
+  let lastNonSystemIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== "system") {
+      lastNonSystemIdx = i;
+      break;
+    }
+  }
+
+  if (lastNonSystemIdx === -1) {
+    if (messages.length > 1) {
+      messages[messages.length - 1] = {
+        ...messages[messages.length - 1],
+        role: "user",
+      };
+    } else {
+      messages.push({ role: "user", content: "Continue." });
+    }
+    return;
+  }
+
+  if (messages[lastNonSystemIdx].role === "assistant") {
+    if (lastNonSystemIdx < messages.length - 1) {
+      for (let i = lastNonSystemIdx + 1; i < messages.length; i++) {
+        if (messages[i].role === "system") {
+          messages[i] = { ...messages[i], role: "user" };
+        }
+      }
+    } else {
+      messages.push({ role: "user", content: "Continue." });
+    }
+  }
 }
