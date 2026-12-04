@@ -355,6 +355,85 @@ describe("CopilotResponsesClient", () => {
     });
   });
 
+  it("converts agent_message items to user messages for non-OpenAI Responses models while preserving them for OpenAI models", async () => {
+    mockFetch
+      .mockResolvedValueOnce(createFetchResponse({ id: "resp_mai_1", object: "response", output: [] }))
+      .mockResolvedValueOnce(createFetchResponse({ id: "resp_gpt_1", object: "response", output: [] }));
+
+    const agentMsg = {
+      type: "agent_message",
+      id: "amsg_1",
+      author: "/root",
+      recipient: "/root/worker",
+      content: [
+        { type: "input_text", text: "Message Type: NEW_TASK\nSender: /root\nPayload:\n" },
+        { type: "encrypted_content", encrypted_content: "Done" },
+      ],
+    };
+
+    await client.createResponse({
+      model: "mai-code-2",
+      input: [agentMsg],
+    });
+    const maiBody = JSON.parse(mockFetch.mock.calls[0][1].body);
+    expect(maiBody.input).toEqual([
+      {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "Message Type: NEW_TASK\nSender: /root\nPayload:\nDone" }],
+      },
+    ]);
+
+    await client.createResponse({
+      model: "gpt-6.2-sol",
+      input: [agentMsg],
+    });
+    const gptBody = JSON.parse(mockFetch.mock.calls[1][1].body);
+    expect(gptBody.input).toEqual([agentMsg]);
+  });
+
+  it("drops empty agent_message items on non-OpenAI Responses models and strips optional agent_message IDs during history recovery", async () => {
+    mockFetch
+      .mockResolvedValueOnce(createFetchResponse({ id: "resp_mai_empty", object: "response", output: [] }))
+      .mockResolvedValueOnce(
+        createFetchResponse({ error: { message: "input item does not belong to this connection" } }, false, 401),
+      )
+      .mockResolvedValueOnce(createFetchResponse({ id: "resp_gpt_recovered", object: "response", output: [] }));
+
+    await client.createResponse({
+      model: "mai-code-2",
+      input: [
+        { type: "agent_message", id: "amsg_empty", content: [] },
+        { role: "user", content: "hello" },
+      ],
+    });
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).input).toEqual([
+      { role: "user", content: "hello" },
+    ]);
+
+    await client.createResponse({
+      model: "gpt-6.2-sol",
+      input: [
+        {
+          type: "agent_message",
+          id: "amsg_old_conn",
+          author: "/root",
+          recipient: "/root/worker",
+          content: [{ type: "input_text", text: "Message Type: NEW_TASK\nSender: /root\nPayload:\nRun" }],
+        },
+      ],
+    });
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(mockFetch.mock.calls[2][1].body).input).toEqual([
+      {
+        type: "agent_message",
+        author: "/root",
+        recipient: "/root/worker",
+        content: [{ type: "input_text", text: "Message Type: NEW_TASK\nSender: /root\nPayload:\nRun" }],
+      },
+    ]);
+  });
+
   describe.each(["createResponse", "createResponseStream"] as const)(
     "%s account history recovery",
     (method) => {

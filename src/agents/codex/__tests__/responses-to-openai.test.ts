@@ -820,4 +820,135 @@ describe("convertResponsesToOpenAI", () => {
       },
     ]);
   });
+
+  it("converts Codex MultiAgentV2 agent_message items (subagent spawn & idle parent wake) into user messages for Gemini", () => {
+    const req: ResponsesRequest = {
+      model: "gemini-4-neon",
+      instructions: "You are /root.",
+      input: [
+        { role: "user", content: "register codex" },
+        {
+          role: "assistant",
+          content: [{ type: "output_text", text: "Spawned /root/channel_watcher_1." }],
+        },
+        {
+          type: "agent_message",
+          id: "amsg_01",
+          author: "/root/channel_watcher_1",
+          recipient: "/root",
+          content: [
+            {
+              type: "input_text",
+              text: "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/channel_watcher_1\nPayload:\n{\"ok\":true}",
+            },
+          ],
+        },
+      ],
+    };
+
+    const result = convertResponsesToOpenAI(req);
+    expect(result.messages).toEqual([
+      { role: "system", content: "You are /root." },
+      { role: "user", content: "register codex" },
+      { role: "assistant", content: "Spawned /root/channel_watcher_1." },
+      {
+        role: "user",
+        content:
+          "Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/channel_watcher_1\nPayload:\n{\"ok\":true}",
+      },
+    ]);
+  });
+
+  it("preserves plaintext payload inside encrypted_content parts of MultiAgentV2 NEW_TASK agent_message items", () => {
+    const req: ResponsesRequest = {
+      model: "gemini-4-neon",
+      instructions: "You are a subagent.",
+      input: [
+        {
+          type: "agent_message",
+          id: "amsg_new_task_1",
+          author: "/root",
+          recipient: "/root/channel_watcher_1",
+          content: [
+            {
+              type: "input_text",
+              text: "Message Type: NEW_TASK\nTask name: /root/channel_watcher_1\nSender: /root\nPayload:\n",
+            },
+            {
+              type: "encrypted_content",
+              encrypted_content: "Watch agent-channel and return JSON verbatim.",
+            },
+          ],
+        },
+      ],
+    };
+
+    const result = convertResponsesToOpenAI(req);
+    expect(result.messages).toEqual([
+      { role: "system", content: "You are a subagent." },
+      {
+        role: "user",
+        content:
+          "Message Type: NEW_TASK\nTask name: /root/channel_watcher_1\nSender: /root\nPayload:\nWatch agent-channel and return JSON verbatim.",
+      },
+    ]);
+  });
+
+  it("formats plain agent_message items without Codex headers using author/recipient prefix", () => {
+    const req: ResponsesRequest = {
+      model: "gemini-4-neon",
+      input: [
+        {
+          type: "agent_message",
+          author: "/root",
+          recipient: "/root/worker_1",
+          content: [{ type: "input_text", text: "Watch agent-channel." }],
+        },
+      ],
+    };
+
+    const result = convertResponsesToOpenAI(req);
+    expect(result.messages).toEqual([
+      {
+        role: "user",
+        content: "[Agent message (from=/root, to=/root/worker_1)]\nWatch agent-channel.",
+      },
+    ]);
+  });
+
+  it("promotes trailing developer/system message after assistant to user on Gemini so last message is never assistant", () => {
+    const req: ResponsesRequest = {
+      model: "gemini-4-neon",
+      instructions: "Base system prompt",
+      input: [
+        { role: "user", content: "start" },
+        { role: "assistant", content: "done" },
+        { role: "developer", content: "Subagent finished with result." },
+      ],
+    };
+
+    const result = convertResponsesToOpenAI(req);
+    expect(result.messages).toEqual([
+      { role: "system", content: "Base system prompt" },
+      { role: "user", content: "start" },
+      { role: "assistant", content: "done" },
+      { role: "user", content: "Subagent finished with result." },
+    ]);
+  });
+
+  it("appends a minimal user continuation turn on Gemini if history still ends with assistant", () => {
+    const req: ResponsesRequest = {
+      model: "gemini-4-neon",
+      input: [
+        { role: "user", content: "hi" },
+        { role: "assistant", content: "working..." },
+      ],
+    };
+
+    const result = convertResponsesToOpenAI(req);
+    expect(result.messages[result.messages.length - 1]).toEqual({
+      role: "user",
+      content: "Continue.",
+    });
+  });
 });

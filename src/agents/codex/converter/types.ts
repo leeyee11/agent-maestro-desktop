@@ -39,6 +39,7 @@ export interface ResponsesRequest {
 /** One element of the `input` array. */
 export type ResponsesInputItem =
   | ResponsesMessageInput
+  | ResponsesAgentMessageInput
   | ResponsesFunctionCallInput
   | ResponsesFunctionCallOutputInput
   | ResponsesCustomToolCallInput
@@ -49,6 +50,25 @@ export interface ResponsesMessageInput {
   role: "system" | "developer" | "user" | "assistant";
   content: string | ResponsesContentPart[];
 }
+
+/**
+ * Codex MultiAgentV2 inter-agent mailbox communication item (`type: "agent_message"`).
+ * Delivered both when spawning a subagent with initial instructions and when a
+ * child agent's completion/message wakes an idle parent thread.
+ */
+export interface ResponsesAgentMessageInput {
+  type: "agent_message";
+  id?: string;
+  author?: string;
+  recipient?: string;
+  content?: string | ResponsesAgentMessageContentPart[];
+}
+
+export type ResponsesAgentMessageContentPart =
+  | { type: "input_text"; text: string }
+  | { type: "output_text"; text: string }
+  | { type: "text"; text: string }
+  | { type: "encrypted_content"; encrypted_content: string };
 
 export interface ResponsesFunctionCallInput {
   type: "function_call";

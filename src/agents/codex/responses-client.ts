@@ -34,6 +34,10 @@ import {
 import { CopilotUpstreamError, truncateUpstreamBody } from "../../copilot/upstream-error";
 import { isHistoryOwnershipError, prepareHistoryRecovery } from "./responses-history";
 import {
+  formatAgentMessageItem,
+  isAgentMessageItem,
+} from "./converter/agent-message";
+import {
   flattenResponsesTools,
   isEmptyToolNameMapping,
   resolveFlatToolName,
@@ -99,14 +103,30 @@ export interface ResponsesStreamResult {
   toolNameMapping?: ToolNameMapping;
 }
 
-function flattenInputToolCalls(
+function normalizeInputForNonOpenAIModel(
   input: unknown,
   mapping?: ToolNameMapping,
 ): { input: unknown; changed: boolean } {
   if (!Array.isArray(input)) return { input, changed: false };
   let changed = false;
-  const out = input.map((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+  const out: unknown[] = [];
+  for (const item of input) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      out.push(item);
+      continue;
+    }
+    if (isAgentMessageItem(item)) {
+      changed = true;
+      const text = formatAgentMessageItem(item);
+      if (text !== null) {
+        out.push({
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text }],
+        });
+      }
+      continue;
+    }
     const record = item as Record<string, unknown>;
     if (
       (record.type === "function_call" || record.type === "custom_tool_call") &&
@@ -114,17 +134,14 @@ function flattenInputToolCalls(
       typeof record.namespace === "string" &&
       record.namespace.trim().length > 0
     ) {
-      const flatName = resolveFlatToolName(
-        record.name,
-        record.namespace,
-        mapping,
-      );
+      const flatName = resolveFlatToolName(record.name, record.namespace, mapping);
       const { namespace: _ns, ...rest } = record;
       changed = true;
-      return { ...rest, name: flatName };
+      out.push({ ...rest, name: flatName });
+      continue;
     }
-    return item;
-  });
+    out.push(item);
+  }
   return { input: changed ? out : input, changed };
 }
 
@@ -198,13 +215,13 @@ function sanitizeBody(body: unknown): {
       out[key] = sanitizedTools;
       continue;
     }
-    // Always flatten namespaced history calls and tool_choice for non-OpenAI
-    // models, even when the current request has no namespace tools (e.g. an
-    // MCP server was disabled mid-session or tools were omitted).
+    // Always normalize agent_message items and flatten namespaced history
+    // calls/tool_choice for non-OpenAI models, even when the current request
+    // has no namespace tools (e.g. an MCP server was disabled mid-session).
     if (key === "input" && isNonOpenAI) {
-      const flattenedInput = flattenInputToolCalls(value, toolNameMapping);
-      if (flattenedInput.changed) changed = true;
-      out[key] = flattenedInput.input;
+      const normalizedInput = normalizeInputForNonOpenAIModel(value, toolNameMapping);
+      if (normalizedInput.changed) changed = true;
+      out[key] = normalizedInput.input;
       continue;
     }
     if (key === "tool_choice" && isNonOpenAI) {

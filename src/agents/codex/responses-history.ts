@@ -18,6 +18,7 @@ interface HistoryRecovery {
 
 const OPTIONAL_ID_TYPES = new Set([
   "message",
+  "agent_message",
   "function_call",
   "function_call_output",
   "custom_tool_call",
